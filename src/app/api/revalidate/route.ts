@@ -1,31 +1,31 @@
 /**
  * API Route: /api/revalidate
- * ================================================================
- * Webhook de invalidación de caché llamado por tienda-pos (firebaseSync.cjs)
- * después de sincronizar productos o banners con Firestore.
- *
- * Esto garantiza que la Tienda-web refleje los cambios del POS
- * en < 2 segundos, en lugar de esperar el TTL de 5 minutos del caché.
- *
- * POST /api/revalidate
- * Headers: x-revalidate-secret: <EMBED_SECRET>
- * Body: { tags?: string[] }
- * ================================================================
+ * Webhook fail-closed llamado por Desktop POS (x-revalidate-secret) o Mobile POS AE_POS (Bearer Firebase ID Token).
  */
 
 import { NextResponse } from 'next/server';
 import { revalidateTag, revalidatePath } from 'next/cache';
 import { invalidateProductosCache, invalidateIACache } from '@/lib/rag/ragService';
+import { verifyPosAdminOrEditorRequest } from '@/lib/firebase/verifyAuth';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimiter';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: Request) {
-  // 1. Verificar secret de seguridad
-  const secret = process.env.EMBED_SECRET || process.env.REVALIDATE_SECRET;
-  const requestSecret = request.headers.get('x-revalidate-secret');
+const ALLOWED_TAGS = new Set(['productos', 'banners', 'web_config']);
 
-  if (secret && requestSecret !== secret) {
-    console.warn('[revalidate] Intento de acceso no autorizado.');
+export async function POST(request: Request) {
+  const clientIp = getClientIp(request);
+  const limit = checkRateLimit(clientIp, 30, 60_000, 'revalidate');
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: 'Demasiadas solicitudes de revalidación' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+    );
+  }
+
+  const authorized = await verifyPosAdminOrEditorRequest(request, 'x-revalidate-secret');
+  if (!authorized) {
+    console.warn('[revalidate] Intento de acceso no autorizado bloqueado.');
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
   }
 
@@ -36,40 +36,41 @@ export async function POST(request: Request) {
     // Body vacío — revalidar todo por defecto
   }
 
-  // 2. Revalidar los tags solicitados o todos por defecto
-  const tagsToRevalidate: string[] = body.tags && Array.isArray(body.tags)
-    ? body.tags
+  const requestedTags = Array.isArray(body.tags)
+    ? body.tags.filter((t): t is string => typeof t === 'string' && ALLOWED_TAGS.has(t))
+    : [];
+
+  const tagsToRevalidate = requestedTags.length > 0
+    ? requestedTags
     : ['productos', 'banners', 'web_config'];
 
   const revalidated: string[] = [];
 
+  const revalidateTagCompat = revalidateTag as unknown as (tag: string, profile?: string) => void;
+
   for (const tag of tagsToRevalidate) {
     try {
-      (revalidateTag as any)(tag);
+      revalidateTagCompat(tag, 'max');
       revalidated.push(tag);
-    } catch (err: any) {
-      console.warn(`[revalidate] Error al revalidar tag "${tag}":`, err.message);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[revalidate] Error al revalidar tag "${tag}":`, msg);
     }
   }
 
-  // 3. Revalidar la ruta raíz si se actualizaron productos o banners
-  if (tagsToRevalidate.includes('productos') || tagsToRevalidate.includes('banners')) {
-    try {
-      revalidatePath('/', 'layout');
-    } catch (err: any) {
-      console.warn('[revalidate] Error al revalidar path:', err.message);
-    }
+  try {
+    revalidatePath('/', 'layout');
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[revalidate] Error al revalidar path:', msg);
   }
 
-  // 4. Invalidar cachés en memoria del motor RAG
   if (tagsToRevalidate.includes('productos')) {
     invalidateProductosCache();
   }
   if (tagsToRevalidate.includes('web_config')) {
     invalidateIACache();
   }
-
-  console.log(`[revalidate] ✅ Tags invalidados: ${revalidated.join(', ')}`);
 
   return NextResponse.json({
     revalidated: true,

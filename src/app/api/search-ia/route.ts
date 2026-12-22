@@ -1,16 +1,6 @@
 /**
  * API Route: /api/search-ia
- * Nivel 2 del sistema RAG — Búsqueda Semántica Vectorial.
- *
- * POST /api/search-ia
- * Body: { termino: string }
- * Response: { productos: Producto[], nivel: 1 | 2, latencyMs: number, iaHabilitada: boolean }
- *
- * Si la IA está deshabilitada desde el POS (web_config/ia.iaBusquedaHabilitada = false),
- * retorna los resultados del Nivel 1 (búsqueda exacta) sin consumir créditos de API.
- *
- * OPTIMIZACIÓN (v2): getIAConfig() usa caché de 30s en memoria → no hay round-trip
- * extra a Firestore en cada búsqueda.
+ * Búsqueda híbrida acotada en longitud y protegida con rate limiting por namespace.
  */
 
 import { NextResponse } from 'next/server';
@@ -22,25 +12,29 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
   try {
     const clientIp = getClientIp(request);
-    const limit = checkRateLimit(clientIp, 25, 60_000); // 25 búsquedas/min por IP
+    const limit = checkRateLimit(clientIp, 30, 60_000, 'search-ia');
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'RATE_LIMIT_EXCEEDED', mensaje: 'Demasiadas búsquedas consecutivas.' },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
       );
     }
-    const body = await request.json();
-    const { termino } = body;
 
-    if (!termino || typeof termino !== 'string' || termino.trim().length < 2) {
-      return NextResponse.json({ error: 'Término de búsqueda inválido' }, { status: 400 });
+    let body: { termino?: unknown };
+    try {
+      body = (await request.json()) as { termino?: unknown };
+    } catch {
+      return NextResponse.json({ error: 'JSON inválido' }, { status: 400 });
     }
 
-    // Verificar si la IA está habilitada (cacheado 30s en memoria — costo ~0ms tras la primera llamada)
+    const rawTermino = typeof body?.termino === 'string' ? body.termino.trim().replace(/\s+/g, ' ') : '';
+    if (rawTermino.length < 2 || rawTermino.length > 160) {
+      return NextResponse.json({ error: 'Término de búsqueda inválido (2 a 160 caracteres)' }, { status: 400 });
+    }
+
     const iaConfig = await getIAConfig();
     const usarIA = iaConfig.iaBusquedaHabilitada;
-
-    const resultado = await buscar(termino.trim(), usarIA);
+    const resultado = await buscar(rawTermino, usarIA);
 
     return NextResponse.json(
       {
@@ -56,11 +50,8 @@ export async function POST(request: Request) {
         },
       }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('[API /search-ia] Error:', error);
-    return NextResponse.json(
-      { error: 'Error interno del servidor', detalle: error.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 });
   }
 }

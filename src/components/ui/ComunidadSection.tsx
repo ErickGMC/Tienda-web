@@ -1,30 +1,26 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import Link from 'next/link'
+import { useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import { Phone, AlertCircle, Info, X } from 'lucide-react'
 import { ComunidadConfig } from '@/lib/actions'
 
+const emptySubscribe = () => () => {};
+
 export function AvisoGlobal({ comunidad }: { comunidad: ComunidadConfig }) {
-  const [isVisible, setIsVisible] = useState(false);
+  const [dismissedLocally, setDismissedLocally] = useState(false);
   const router = useRouter();
+  const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
-  useEffect(() => {
-    if (comunidad && comunidad.avisoGlobal) {
-      const dismissedAviso = localStorage.getItem('dismissedAviso');
-      if (dismissedAviso !== comunidad.avisoGlobal) {
-        setIsVisible(true);
-      }
-    }
-  }, [comunidad]);
-
-  if (!isVisible || !comunidad || !comunidad.avisoGlobal) return null;
+  if (!isHydrated || dismissedLocally || !comunidad || !comunidad.avisoGlobal) return null;
+  if (typeof window !== 'undefined' && localStorage.getItem('dismissedAviso') === comunidad.avisoGlobal) {
+    return null;
+  }
 
   const handleDismiss = (e: React.MouseEvent) => {
-    e.preventDefault(); // Evitar que el Link se active
+    e.preventDefault();
     e.stopPropagation();
-    setIsVisible(false);
+    setDismissedLocally(true);
     localStorage.setItem('dismissedAviso', comunidad.avisoGlobal!);
   };
 
@@ -119,12 +115,15 @@ export function AnunciosSection({ comunidad }: { comunidad: ComunidadConfig }) {
         <h3 className="text-xl font-bold text-slate-800 dark:text-white">Anuncios y Servicios</h3>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {comunidad.anuncios.map(anuncio => (
+        {comunidad.anuncios.map(anuncio => {
+          const digits = (anuncio.telefono || '').replace(/\D/g, '');
+          const waNumber = digits.startsWith('51') && digits.length >= 11 ? digits : `51${digits}`;
+          return (
           <div key={anuncio.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
             <h4 className="font-bold text-slate-800 dark:text-white text-base mb-1">{anuncio.nombre}</h4>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4 flex-1">{anuncio.descripcion}</p>
             <a 
-              href={`https://wa.me/51${anuncio.telefono.replace(/\s+/g, '')}`} 
+              href={`https://wa.me/${waNumber}`} 
               target="_blank" 
               rel="noopener noreferrer"
               className="mt-auto flex items-center justify-center gap-2 w-full py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl text-sm font-semibold transition-colors"
@@ -133,7 +132,8 @@ export function AnunciosSection({ comunidad }: { comunidad: ComunidadConfig }) {
               Contactar: {anuncio.telefono}
             </a>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   )

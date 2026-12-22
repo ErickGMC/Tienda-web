@@ -3,8 +3,13 @@ import {
   normalizarTexto, 
   singularizarToken, 
   evaluarTierOntologico, 
-  busquedaSemanticaConDocs 
+  busquedaSemanticaConDocs,
+  mapearAFamilias,
+  getCachedCombo,
+  setCachedCombo,
+  invalidateProductosCache
 } from './ragService';
+import { checkRateLimit } from '@/lib/rateLimiter';
 import { Producto } from '@/types/producto';
 
 const mockProductos: Producto[] = [
@@ -260,6 +265,58 @@ describe('Sistema RAG & Ontología de Necesidades (ragService)', () => {
 
       const topIds = resultados.slice(0, 2).map(r => r.id);
       expect(topIds.some(id => ['prod-arroz', 'prod-pollo'].includes(id))).toBe(true);
+    });
+  });
+
+  describe('Eficiencia de Recursos: Caché LRU, Invalidación y Rate Limiter por Namespace', () => {
+    it('debe servir combos desde caché LRU y purgarlos inmediatamente con invalidateProductosCache()', () => {
+      setCachedCombo('Desayuno criollo familiar', { titulo: 'Combo Desayuno', totalEstimado: 18.5 });
+      expect(getCachedCombo<{ titulo: string }>('  desayuno   criollo familiar ')?.titulo).toBe('Combo Desayuno');
+
+      invalidateProductosCache();
+      expect(getCachedCombo('Desayuno criollo familiar')).toBeNull();
+    });
+
+    it('debe aislar contadores de rate limit entre endpoints distintos (search-ia vs combos-ia)', () => {
+      const testIp = '198.51.100.42';
+      for (let i = 0; i < 3; i++) {
+        expect(checkRateLimit(testIp, 3, 60_000, 'test-combos').allowed).toBe(true);
+      }
+      // Bloqueado en test-combos, pero completamente disponible en test-search
+      expect(checkRateLimit(testIp, 3, 60_000, 'test-combos').allowed).toBe(false);
+      expect(checkRateLimit(testIp, 10, 60_000, 'test-search').allowed).toBe(true);
+    });
+
+    it('debe agrupar familias con caracteres especiales regex en el nombre sin lanzar excepción', () => {
+      const padre: Producto = {
+        id: 'fam-coca',
+        nombre: 'Coca-Cola (Original) + Vaso',
+        categoria: 'Bebidas',
+        descripcion: '',
+        precio: 3.5,
+        unidadMedida: 'unidad',
+        disponible: true,
+        destacado: false,
+        esPrincipalWeb: true,
+      };
+      const hijo: Producto = {
+        id: 'var-coca-15',
+        nombre: 'Coca-Cola (Original) + Vaso - 1.5L',
+        categoria: 'Bebidas',
+        descripcion: '',
+        precio: 7.5,
+        unidadMedida: 'unidad',
+        disponible: true,
+        destacado: false,
+        productoPadreId: 'fam-coca',
+      };
+      const docs = [
+        { id: padre.id, data: () => padre },
+        { id: hijo.id, data: () => hijo },
+      ];
+      const familias = mapearAFamilias([hijo], docs);
+      expect(familias).toHaveLength(1);
+      expect(familias[0].presentaciones?.[0]?.etiqueta).toBe('1.5L');
     });
   });
 });

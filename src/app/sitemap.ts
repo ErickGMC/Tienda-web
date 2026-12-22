@@ -1,22 +1,35 @@
-import { MetadataRoute } from 'next'
- 
-export default function sitemap(): MetadataRoute.Sitemap {
-  // Cuando tengas la base de datos conectada, aquí podrías obtener los IDs de las categorías 
-  // o productos destacados para que las IAs y Google indexen cada producto.
-  // Por ahora, enviaremos la página principal.
-  
-  return [
+import { MetadataRoute } from "next";
+import { getProductosActivos } from "@/lib/actions";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://minimarket-flor.vercel.app").replace(/\/$/, "");
+  const now = new Date();
+
+  const staticRoutes: MetadataRoute.Sitemap = [
     {
-      url: 'https://minimarket-flor.com', // Dominio final
-      lastModified: new Date(),
-      changeFrequency: 'daily', // Le dice a Google/IAs que tu tienda cambia (precios/stock) cada día
+      url: baseUrl,
+      lastModified: now,
+      changeFrequency: "daily",
       priority: 1,
     },
     {
-      url: 'https://minimarket-flor.com/productos/servicios',
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
+      url: `${baseUrl}/nosotros`,
+      lastModified: now,
+      changeFrequency: "weekly",
       priority: 0.8,
     },
-  ]
+  ];
+
+  try {
+    const productos = await getProductosActivos();
+    const productRoutes: MetadataRoute.Sitemap = productos.slice(0, 500).map((p) => ({
+      url: `${baseUrl}/productos/${encodeURIComponent(p.id)}`,
+      lastModified: now,
+      changeFrequency: "daily",
+      priority: 0.7,
+    }));
+    return [...staticRoutes, ...productRoutes];
+  } catch {
+    return staticRoutes;
+  }
 }

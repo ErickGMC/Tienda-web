@@ -1,5 +1,7 @@
 import Image from "next/image";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowLeft, MessageCircle } from "lucide-react";
 import { getProductoById, getWebConfig, getEmpresaConfig } from "@/lib/actions";
 
 interface Props {
@@ -7,56 +9,80 @@ interface Props {
 }
 
 export async function generateMetadata({ params }: Props) {
-  const resolvedParams = await params;
-  const product = await getProductoById(resolvedParams.id);
-  if (!product) return { title: 'Producto no encontrado' };
+  const { id } = await params;
+  const product = await getProductoById(id);
+  if (!product || !product.disponible) return { title: "Producto no encontrado" };
 
   return {
-    title: `${product.nombre} | Minimarket Flor`,
-    description: product.descripcion?.slice(0, 160) || '',
-    openGraph: {
-      images: [product.imagenUrl],
-    }
+    title: product.nombre,
+    description: product.descripcion?.slice(0, 160) || `Consulta disponibilidad de ${product.nombre} en tienda.`,
+    openGraph: product.imagenUrl
+      ? {
+          images: [product.imagenUrl],
+        }
+      : undefined,
   };
 }
 
 export default async function ProductPage({ params }: Props) {
-  const resolvedParams = await params;
-  const product = await getProductoById(resolvedParams.id);
+  const { id } = await params;
+  const [product, config, empresa] = await Promise.all([
+    getProductoById(id),
+    getWebConfig(),
+    getEmpresaConfig(),
+  ]);
 
-  if (!product) {
+  if (!product || !product.disponible) {
     notFound();
   }
 
-  const config = await getWebConfig();
-  const empresa = await getEmpresaConfig();
-  const numeroContacto = config?.whatsapp || empresa?.telefono || "51970560023";
+  const numeroContacto = (config?.whatsapp || empresa?.telefono || "51970560023").replace(/\D/g, "");
+  // Respetar estrictamente Modo Vitrina global y visibilidad individual del producto
+  const debeMostrarPrecio = Boolean(config?.mostrarPrecios && product.mostrarPrecioWeb !== false && product.precio > 0);
 
-  // Schema.org para SEO de producto
-  const productSchema = {
+  const productSchema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Product",
-    "name": product.nombre,
-    "image": product.imagenUrl ? [product.imagenUrl] : [],
-    "description": product.descripcion,
-    "offers": {
-      "@type": "Offer",
-      "priceCurrency": "PEN",
-      "price": product.precio,
-      "itemCondition": "https://schema.org/NewCondition",
-      "availability": "https://schema.org/InStock",
-    }
+    name: product.nombre,
+    image: product.imagenUrl ? [product.imagenUrl] : undefined,
+    description: product.descripcion || undefined,
+    category: product.categoria,
   };
 
+  if (debeMostrarPrecio) {
+    productSchema.offers = {
+      "@type": "Offer",
+      priceCurrency: "PEN",
+      price: product.precio.toFixed(2),
+      itemCondition: "https://schema.org/NewCondition",
+      availability:
+        product.stock === undefined || product.stock > 0
+          ? "https://schema.org/InStock"
+          : "https://schema.org/OutOfStock",
+    };
+  }
+
+  const mensajeWa = `Hola, me interesa consultar disponibilidad del producto: *${product.nombre}*${
+    debeMostrarPrecio ? ` (S/ ${product.precio.toFixed(2)})` : ""
+  }`;
+
   return (
-    <main className="container mx-auto px-4 py-12 min-h-screen">
+    <div className="container mx-auto px-4 py-8 sm:py-12 max-w-6xl">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }}
       />
-      
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-        <div className="relative aspect-square w-full rounded-3xl overflow-hidden bg-slate-100 dark:bg-slate-800 shadow-inner">
+
+      <Link
+        href="/"
+        className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-amber-500 mb-6 transition-colors"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Volver al catálogo
+      </Link>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-12 bg-white dark:bg-slate-900 p-5 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800">
           {product.imagenUrl ? (
             <Image
               src={product.imagenUrl}
@@ -64,7 +90,7 @@ export default async function ProductPage({ params }: Props) {
               fill
               className="object-cover"
               priority
-              sizes="(max-width: 768px) 100vw, 50vw"
+              sizes="(max-width: 768px) 100vw, 480px"
             />
           ) : (
             <div className="w-full h-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center">
@@ -76,44 +102,56 @@ export default async function ProductPage({ params }: Props) {
         </div>
 
         <div className="flex flex-col justify-center">
-          <div className="flex gap-2 mb-4">
+          <div className="flex flex-wrap gap-2 mb-4">
             <span className="text-xs font-semibold tracking-wide uppercase bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 px-3 py-1 rounded-full">
               {product.categoria}
             </span>
-            {product.etiquetas?.map(tag => (
-              <span key={tag} className="text-xs font-medium tracking-wide uppercase bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 px-3 py-1 rounded-full">
+            {product.etiquetas?.slice(0, 6).map((tag) => (
+              <span
+                key={tag}
+                className="text-xs font-medium tracking-wide uppercase bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 px-3 py-1 rounded-full"
+              >
                 {tag}
               </span>
             ))}
           </div>
-          
-          <h1 className="text-4xl md:text-5xl font-extrabold text-slate-900 dark:text-white leading-tight mb-4">
+
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white leading-tight mb-4">
             {product.nombre}
           </h1>
-          
-          <p className="text-3xl text-amber-600 dark:text-amber-400 font-bold mb-6">
-            S/ {product.precio.toFixed(2)} <span className="text-sm font-normal text-slate-500">/ {product.unidadMedida}</span>
-          </p>
-          
-          {product.descripcion && (
-            <div className="prose prose-slate dark:prose-invert max-w-none mb-8">
-              <p>{product.descripcion}</p>
+
+          {debeMostrarPrecio ? (
+            <p className="text-3xl text-amber-600 dark:text-amber-400 font-black mb-6 tabular-nums">
+              S/ {product.precio.toFixed(2)}{" "}
+              <span className="text-sm font-normal text-slate-500">
+                / {product.unidadMedida || "unidad"}
+              </span>
+            </p>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-sm font-semibold mb-6 w-fit">
+              Disponible en tienda • Consulta precio actualizado por WhatsApp
             </div>
           )}
 
+          {product.descripcion && (
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed mb-8">
+              {product.descripcion}
+            </p>
+          )}
+
           <div className="mt-auto">
-            <a 
-              href={`https://wa.me/${numeroContacto}?text=Hola,%20me%20interesa%20consultar%20por%20el%20producto:%20*${product.nombre}*`}
+            <a
+              href={`https://wa.me/${numeroContacto}?text=${encodeURIComponent(mensajeWa)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full md:w-auto bg-[#25D366] hover:bg-[#1ebe5d] text-white text-lg font-semibold py-4 px-10 rounded-2xl shadow-lg hover:shadow-xl transition-all active:scale-95 flex items-center justify-center gap-2"
+              className="w-full md:w-auto bg-[#25D366] hover:bg-[#1ebe5d] text-white text-base sm:text-lg font-bold py-4 px-8 rounded-2xl shadow-lg shadow-[#25D366]/25 transition-all flex items-center justify-center gap-2"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-message-circle"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></svg>
+              <MessageCircle className="w-5 h-5" />
               Consultar por WhatsApp
             </a>
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

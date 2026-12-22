@@ -3,16 +3,16 @@ import { describe, it, expect } from 'vitest';
 /**
  * Función de mapeo de Banner idéntica a mapFirestoreBanner en actions.ts
  */
-export const mapFirestoreBanner = (docData: any, id: string) => {
+export const mapFirestoreBanner = (docData: Record<string, unknown> | null | undefined, id: string) => {
   const data = docData || {};
   return {
     id,
-    title: data.title || '',
-    subtitle: data.subtitle || '',
-    imageUrl: data.imageUrl || data.imagenLocal || '',
-    badgeText: data.badgeText || '',
-    ctaText: data.ctaText || 'Ver más',
-    ctaActionCategory: data.ctaActionCategory || 'Todas',
+    title: (data.title as string) || '',
+    subtitle: (data.subtitle as string) || '',
+    imageUrl: (data.imageUrl as string) || (data.imagenLocal as string) || '',
+    badgeText: (data.badgeText as string) || '',
+    ctaText: (data.ctaText as string) || 'Ver más',
+    ctaActionCategory: (data.ctaActionCategory as string) || 'Todas',
     active: data.active === true || data.active === 1 || data.active === '1',
     priority: Number(data.priority) || 0,
   };
@@ -47,11 +47,11 @@ describe('Tienda-web actions.ts - Banner Mapping Unit Tests', () => {
 });
 
 describe('Tienda-web actions.ts - Product Soft-Delete Unit Tests', () => {
-  const mapTestProduct = (data: any, id: string) => {
+  const mapTestProduct = (data: Record<string, unknown>, id: string) => {
     const isEliminado = data?.eliminado === true || data?.eliminado === 1 || data?.eliminado === '1' || data?.eliminado === 'true';
     return {
       id,
-      nombre: data.nombre || '',
+      nombre: (data.nombre as string) || '',
       disponible: isEliminado ? false : (data.disponible !== false),
       eliminado: isEliminado,
     };

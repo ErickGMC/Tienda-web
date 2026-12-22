@@ -43,22 +43,11 @@ export default function IAComboModal({ isOpen, onClose }: IAComboModalProps) {
   const [iaDeshabilitada, setIaDeshabilitada] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Focus al abrir y verificar estado de IA
+  // Focus al montar el modal (se monta fresco cuando isOpen es true)
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 100);
-      setCombo(null);
-      setSolicitud('');
-      setError(null);
-      setIaDeshabilitada(false);
-      // Verificar si los combos con IA están habilitados
-      fetch('/api/ia-status', { cache: 'no-store' })
-        .then(r => r.json())
-        .then(data => {
-          if (!data.iaCombosHabilitada) setIaDeshabilitada(true);
-        })
-        .catch(() => {}); // fail silently, el servidor devolverá 503 si es necesario
-    }
+    if (!isOpen) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 80);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   const generarCombo = async (texto?: string) => {
@@ -77,7 +66,7 @@ export default function IAComboModal({ isOpen, onClose }: IAComboModalProps) {
       });
 
       if (res.status === 503) {
-        setError('El servicio de IA está temporalmente deshabilitado desde la administración de la tienda.');
+        setIaDeshabilitada(true);
         return;
       }
 
@@ -85,7 +74,7 @@ export default function IAComboModal({ isOpen, onClose }: IAComboModalProps) {
 
       const data: ComboResponse = await res.json();
       setCombo(data);
-    } catch (err) {
+    } catch {
       setError('Hubo un error al procesar tu solicitud. Por favor intenta de nuevo.');
     } finally {
       setIsLoading(false);
@@ -94,21 +83,25 @@ export default function IAComboModal({ isOpen, onClose }: IAComboModalProps) {
 
   const agregarTodoAlCarrito = () => {
     if (!combo) return;
-    // Agrega cada producto al carrito la cantidad indicada de veces
+    // Agrega cada producto conservando exactamente la cantidad sugerida por la IA
     combo.productos.forEach((p: ProductoCombo) => {
-      addToConsulta({
-        id: p.id,
-        nombre: p.nombre,
-        precio: p.precio,
-        imagenUrl: p.imagenUrl,
-        descripcion: '',
-        categoria: 'Otros',
-        unidadMedida: 'unidad',
-        disponible: true,
-        destacado: false,
-      });
+      addToConsulta(
+        {
+          id: p.id,
+          nombre: p.nombre,
+          precio: p.precio,
+          imagenUrl: p.imagenUrl,
+          mostrarPrecioWeb: p.mostrarPrecioWeb !== false,
+          descripcion: '',
+          categoria: 'Otros',
+          unidadMedida: 'unidad',
+          disponible: true,
+          destacado: false,
+        },
+        p.cantidad || 1
+      );
     });
-    showToast(`🛒 ${combo.titulo} agregado a tu consulta`);
+    showToast(`🛒 ${combo.titulo} agregado a tu lista`);
     onClose();
   };
 
@@ -253,8 +246,8 @@ export default function IAComboModal({ isOpen, onClose }: IAComboModalProps) {
                       <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">{prod.nombre}</p>
                       <p className="text-xs text-slate-500">x{prod.cantidad}</p>
                     </div>
-                    {showPrices && (
-                      <span className="text-sm font-bold text-emerald-600 flex-shrink-0">
+                    {showPrices && prod.mostrarPrecioWeb !== false && (
+                      <span className="text-sm font-bold text-emerald-600 flex-shrink-0 tabular-nums">
                         S/ {prod.subtotal.toFixed(2)}
                       </span>
                     )}

@@ -1,5 +1,6 @@
+import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
-import { collection, getDocs, doc, getDoc, addDoc, serverTimestamp, DocumentSnapshot, QueryDocumentSnapshot } from 'firebase/firestore';
+import { collection, getDocs, doc, getDoc, DocumentSnapshot, QueryDocumentSnapshot } from 'firebase/firestore';
 import { db } from './firebase/config';
 import { Producto, PresentacionVariante } from '@/types/producto';
 
@@ -70,7 +71,7 @@ function mapFirestoreProduct(doc: DocumentSnapshot | QueryDocumentSnapshot): Pro
     } else if (typeof data.etiquetas === 'string') {
       try {
         etiquetasArr = JSON.parse(data.etiquetas);
-      } catch (e) {
+      } catch {
         etiquetasArr = (data.etiquetas as string).split(',').map((s: string) => s.trim()).filter(Boolean);
       }
     }
@@ -122,7 +123,7 @@ function mapFirestoreBanner(doc: DocumentSnapshot | QueryDocumentSnapshot): Bann
 }
 
 // Obtener todos los productos activos agrupando familias y variantes para la web
-export const getProductosActivos = unstable_cache(
+export const getProductosActivos = cache(unstable_cache(
   async () => {
     try {
       const snapshot = await getDocs(collection(db, 'productos'));
@@ -213,10 +214,11 @@ export const getProductosActivos = unstable_cache(
 
         const variantesHijas = variantesPorPadre.get(prod.id) || [];
 
-        // Extraer o limpiar etiqueta de cada variante
+        // Extraer o limpiar etiqueta de cada variante (escapando caracteres regex en el nombre del padre)
         const extraerEtiqueta = (nombreHijo: string, nombrePadre: string, etiquetaDef?: string) => {
           if (etiquetaDef && etiquetaDef.trim() !== '') return etiquetaDef.trim();
-          const regex = new RegExp(`^${nombrePadre}\\s*[-–:]?\\s*`, 'i');
+          const escapedPadre = nombrePadre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const regex = new RegExp(`^${escapedPadre}\\s*[-–:]?\\s*`, 'i');
           const limpia = nombreHijo.replace(regex, '').trim();
           return limpia.length > 0 ? limpia : nombreHijo;
         };
@@ -273,10 +275,10 @@ export const getProductosActivos = unstable_cache(
   },
   ['productos-activos'],
   { revalidate: REVALIDATE_TIME, tags: ['productos'] }
-);
+));
 
-// Obtener un producto por ID
-export const getProductoById = unstable_cache(
+// Obtener un producto por ID (con tag 'productos' para revalidación instantánea desde el POS)
+export const getProductoById = cache(unstable_cache(
   async (id: string) => {
     try {
       const docRef = doc(db, 'productos', id);
@@ -295,11 +297,11 @@ export const getProductoById = unstable_cache(
     }
   },
   ['producto-detalle'],
-  { revalidate: REVALIDATE_TIME }
-);
+  { revalidate: REVALIDATE_TIME, tags: ['productos'] }
+));
 
 // Obtener los banners del carrusel ordenados por prioridad
-export const getBannersActivos = unstable_cache(
+export const getBannersActivos = cache(unstable_cache(
   async () => {
     try {
       const snapshot = await getDocs(collection(db, 'banners'));
@@ -316,10 +318,10 @@ export const getBannersActivos = unstable_cache(
   },
   ['banners-activos'],
   { revalidate: REVALIDATE_TIME, tags: ['banners'] }
-);
+));
 
 // Obtener configuración general de la tienda
-export const getWebConfig = unstable_cache(
+export const getWebConfig = cache(unstable_cache(
   async () => {
     try {
       const docRef = doc(db, 'web_config', 'general');
@@ -335,10 +337,10 @@ export const getWebConfig = unstable_cache(
   },
   ['web-config-general'],
   { revalidate: REVALIDATE_TIME, tags: ['web_config'] }
-);
+));
 
 // Obtener datos formales de la empresa
-export const getEmpresaConfig = unstable_cache(
+export const getEmpresaConfig = cache(unstable_cache(
   async () => {
     try {
       const docRef = doc(db, 'web_config', 'empresa');
@@ -362,10 +364,10 @@ export const getEmpresaConfig = unstable_cache(
   },
   ['web-config-empresa'],
   { revalidate: REVALIDATE_TIME, tags: ['web_config'] }
-);
+));
 
 // Obtener configuración comunitaria
-export const getComunidadConfig = unstable_cache(
+export const getComunidadConfig = cache(unstable_cache(
   async () => {
     try {
       const docRef = doc(db, 'web_config', 'comunidad');
@@ -391,4 +393,4 @@ export const getComunidadConfig = unstable_cache(
   },
   ['web-config-comunidad'],
   { revalidate: REVALIDATE_TIME, tags: ['web_config'] }
-);
+));

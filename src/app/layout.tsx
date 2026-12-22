@@ -2,94 +2,90 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/ui/Navbar";
-import { getComunidadConfig } from "@/lib/actions";
+import { getComunidadConfig, getWebConfig, getEmpresaConfig } from "@/lib/actions";
+import { getIAConfig } from "@/lib/rag/ragService";
 import { AvisoGlobal } from "@/components/ui/ComunidadSection";
 import Footer from "@/components/ui/Footer";
 import WhatsAppFAB from "@/components/ui/WhatsAppFAB";
 import Toast from "@/components/ui/Toast";
 
-const inter = Inter({ subsets: ["latin"], variable: '--font-inter' });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
-export const metadata: Metadata = {
-  title: "Minimarket Flor - Catálogo de Productos",
-  description: "Encuentra los mejores abarrotes, verduras, frutas y más. Haz tu pedido por WhatsApp fácilmente.",
-  keywords: ["minimarket", "abarrotes", "verduras", "frutas", "delivery", "bodega", "compras"],
-  authors: [{ name: "Minimarket Flor" }],
-  openGraph: {
-    title: "Minimarket Flor",
-    description: "Catálogo virtual de nuestro minimarket. Productos frescos y variados.",
-    url: "https://minimarket-flor.com", // ACTUALIZAR CUANDO TENGAS DOMINIO
-    siteName: "Minimarket Flor",
-    locale: "es_PE",
-    type: "website",
-  },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://minimarket-flor.vercel.app";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const [config, empresa] = await Promise.all([getWebConfig(), getEmpresaConfig()]);
+  const storeName = config?.nombreTienda || empresa?.nombreComercial || "Minimarket Flor";
+  const description =
+    config?.descripcionTienda ||
+    `Encuentra abarrotes, bebidas, lácteos, verduras y más en ${storeName}. Haz tu pedido rápido por WhatsApp.`;
+
+  return {
+    metadataBase: new URL(SITE_URL),
+    title: {
+      default: `${storeName} - Catálogo Virtual`,
+      template: `%s | ${storeName}`,
+    },
+    description,
+    keywords: ["minimarket", "abarrotes", "bodega", "delivery", "verduras", "frutas", storeName],
+    authors: [{ name: storeName }],
+    openGraph: {
+      title: storeName,
+      description,
+      url: SITE_URL,
+      siteName: storeName,
+      locale: "es_PE",
+      type: "website",
+    },
+    robots: {
       index: true,
       follow: true,
-      'max-video-preview': -1,
-      'max-image-preview': 'large',
-      'max-snippet': -1,
+      googleBot: {
+        index: true,
+        follow: true,
+        "max-video-preview": -1,
+        "max-image-preview": "large",
+        "max-snippet": -1,
+      },
     },
-  },
-};
+  };
+}
 
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Obtenemos la configuración de la comunidad para el aviso global
-  const comunidad = await getComunidadConfig();
+  // Carga en paralelo (deduplicada por React.cache + unstable_cache) e hidratada al cliente sin peticiones extra
+  const [comunidad, config, empresa, iaConfig] = await Promise.all([
+    getComunidadConfig(),
+    getWebConfig(),
+    getEmpresaConfig(),
+    getIAConfig(),
+  ]);
 
-  // Datos estructurados para Google (LocalBusiness)
-  // Esto ayuda MUCHO al SEO local
+  const storeName = config?.nombreTienda || empresa?.nombreComercial || "Minimarket Flor";
+  const rawPhone = (config?.whatsapp || empresa?.telefono || "51970560023").replace(/[^\d+]/g, "");
+  const formattedPhone = rawPhone.startsWith("+") ? rawPhone : `+${rawPhone}`;
+  const streetAddress = config?.ubicacion || empresa?.direccionFiscal || "Av. Principal 123";
+
   const jsonLd = {
     "@context": "https://schema.org",
-    "@type": "LocalBusiness",
-    "name": "Minimarket Flor",
-    "image": "https://minimarket-flor.com/logo.png", // ACTUALIZAR LUEGO
-    "@id": "https://minimarket-flor.com", // ACTUALIZAR LUEGO
-    "url": "https://minimarket-flor.com", // ACTUALIZAR LUEGO
-    "telephone": "+51970560023",
-    "address": {
+    "@type": "GroceryStore",
+    name: storeName,
+    "@id": SITE_URL,
+    url: SITE_URL,
+    telephone: formattedPhone,
+    priceRange: "S/",
+    address: {
       "@type": "PostalAddress",
-      "streetAddress": "Av. Principal 123", // SE ACTUALIZA DESDE FIREBASE IDEALMENTE PERO ESTO ES PARA GOOGLE
-      "addressLocality": "Ciudad",
-      "addressRegion": "Región",
-      "postalCode": "00000",
-      "addressCountry": "PE"
+      streetAddress,
+      addressCountry: "PE",
     },
-    "geo": {
-      "@type": "GeoCoordinates",
-      "latitude": -12.046374, // EJEMPLO
-      "longitude": -77.042793 // EJEMPLO
-    },
-    "openingHoursSpecification": [
-      {
-        "@type": "OpeningHoursSpecification",
-        "dayOfWeek": [
-          "Monday",
-          "Tuesday",
-          "Wednesday",
-          "Thursday",
-          "Friday",
-          "Saturday",
-          "Sunday"
-        ],
-        "opens": "08:00",
-        "closes": "22:00"
-      }
-    ]
   };
 
   return (
-    <html
-      lang="es"
-      className={`${inter.variable} font-sans h-full antialiased`}
-    >
+    <html lang="es" className={`${inter.variable} font-sans h-full antialiased`}>
       <head>
         <script
           type="application/ld+json"
@@ -98,12 +94,14 @@ export default async function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-50">
         <AvisoGlobal comunidad={comunidad} />
-        <Navbar />
-        <main className="flex-1 w-full relative">
-          {children}
-        </main>
-        <Footer />
-        <WhatsAppFAB />
+        <Navbar
+          initialConfig={config}
+          initialEmpresa={empresa}
+          initialIaConfig={iaConfig}
+        />
+        <main className="flex-1 w-full relative">{children}</main>
+        <Footer initialConfig={config} initialEmpresa={empresa} />
+        <WhatsAppFAB initialConfig={config} initialEmpresa={empresa} />
         <Toast />
       </body>
     </html>

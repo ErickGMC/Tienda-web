@@ -11,8 +11,6 @@ import {
   CheckCircle2, 
   ShoppingBag, 
   Search, 
-  ArrowRight,
-  Sparkles,
   ShoppingBag as CartIcon
 } from 'lucide-react';
 import Image from 'next/image';
@@ -26,13 +24,16 @@ interface FamilyDetailDrawerProps {
 
 export default function FamilyDetailDrawer({ familia, isOpen, onClose }: FamilyDetailDrawerProps) {
   const { consultaList, addToConsulta, removeFromConsulta, showPrices, empresa, config, showToast, setCartModalOpen } = useTiendaStore();
-  const [filterText, setFilterText] = useState('');
+  const [filterState, setFilterState] = useState<{ familyId?: string; text: string }>({
+    familyId: familia?.id,
+    text: '',
+  });
+  const filterText = filterState.familyId === familia?.id ? filterState.text : '';
+  const setFilterText = (text: string) => setFilterState({ familyId: familia?.id, text });
 
-  // Limpiar filtro al cambiar o abrir familia
+  // Bloquear scroll de fondo mientras el drawer está abierto
   useEffect(() => {
     if (isOpen) {
-      setFilterText('');
-      // Bloquear scroll de fondo
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -40,7 +41,7 @@ export default function FamilyDetailDrawer({ familia, isOpen, onClose }: FamilyD
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isOpen, familia?.id]);
+  }, [isOpen]);
 
   // Soporte para cerrar con tecla Escape
   useEffect(() => {
@@ -129,7 +130,7 @@ export default function FamilyDetailDrawer({ familia, isOpen, onClose }: FamilyD
         nombre: `${familia.nombre} - ${pres.etiqueta || pres.nombre}`,
         precio: pres.precio,
         stock: pres.stock,
-        unidadMedida: (pres.unidadMedida as any) || familia.unidadMedida,
+        unidadMedida: (pres.unidadMedida as Producto['unidadMedida']) || familia.unidadMedida,
         codigoBarras: pres.codigoBarras || familia.codigoBarras,
       };
       addToConsulta(prodItem);

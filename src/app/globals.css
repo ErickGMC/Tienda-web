@@ -3,11 +3,9 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
-  /* Brand identity: warm amber/orange */
-  --brand-primary: #f59e0b; /* amber-500 */
-  --brand-dark: #d97706;    /* amber-600 */
-  --brand-light: #fef3c7;   /* amber-100 */
-  /* WhatsApp action color */
+  --brand-primary: #f59e0b;
+  --brand-dark: #d97706;
+  --brand-light: #fef3c7;
   --whatsapp: #25D366;
   --whatsapp-dark: #1ebe5d;
 }
@@ -15,8 +13,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -29,30 +26,38 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-/* 
- * Feedback visual global para clicks
- */
-button, 
-a, 
+button,
+a,
 [role="button"],
 input[type="submit"],
 .clickable {
   transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), filter 0.1s ease-in-out;
 }
 
-button:not(:disabled):active, 
-a:not([aria-disabled="true"]):active, 
+button:not(:disabled):active,
+a:not([aria-disabled="true"]):active,
 [role="button"]:not([aria-disabled="true"]):active,
 input[type="submit"]:not(:disabled):active,
 .clickable:active {
-  transform: scale(0.96);
-  filter: brightness(0.9);
+  transform: scale(0.97);
 }
 
-/* Slide-in animation for CartModal sidebar */
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.dragging-active button {
+  pointer-events: none !important;
+}
+
 @keyframes slide-in-right {
   from {
     transform: translateX(100%);
@@ -65,13 +70,12 @@ input[type="submit"]:not(:disabled):active,
 }
 
 .animate-slide-in-right {
-  animation: slide-in-right 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slide-in-right 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Toast notification animation */
 @keyframes toast-in {
   from {
-    transform: translateY(100%) scale(0.9);
+    transform: translateY(100%) scale(0.95);
     opacity: 0;
   }
   to {
@@ -86,30 +90,82 @@ input[type="submit"]:not(:disabled):active,
     opacity: 1;
   }
   to {
-    transform: translateY(100%) scale(0.9);
+    transform: translateY(100%) scale(0.95);
     opacity: 0;
   }
 }
 
 .animate-toast-in {
-  animation: toast-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: toast-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-toast-out {
-  animation: toast-out 0.25s ease-in forwards;
+  animation: toast-out 0.22s ease-in forwards;
 }
 
-/* WhatsApp FAB pulse */
-@keyframes fab-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.5); }
-  50% { box-shadow: 0 0 0 12px rgba(37, 211, 102, 0); }
+/* Pulso GPU-composited (transform + opacity en pseudo-elemento, sin repintar box-shadow a 60fps) */
+@keyframes fab-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  70%, 100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
 }
 
-.animate-fab-pulse {
-  animation: fab-pulse 2.5s ease-in-out infinite;
+.animate-fab-pulse::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: #25D366;
+  z-index: -1;
+  animation: fab-ring 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
-/* Scrollbar Personalizada Premium (Global) */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes slide-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-in-up {
+  animation: slide-in-up 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -120,28 +176,27 @@ input[type="submit"]:not(:disabled):active,
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1; /* slate-300 */
+  background-color: #cbd5e1;
   border-radius: 10px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8; /* slate-400 */
+  background-color: #94a3b8;
 }
 
 @media (prefers-color-scheme: dark) {
   ::-webkit-scrollbar-thumb {
-    background-color: #334155; /* slate-700 */
+    background-color: #334155;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background-color: #475569; /* slate-600 */
+    background-color: #475569;
   }
 }
 
-/* Scrollbar sutil para componentes horizontales (ej. categorías) */
 .custom-scrollbar {
-  scrollbar-width: thin; /* Firefox */
+  scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
 }
 
@@ -154,37 +209,3 @@ input[type="submit"]:not(:disabled):active,
 .custom-scrollbar::-webkit-scrollbar {
   height: 6px;
 }
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(0,0,0,0.02);
-  border-radius: 10px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: rgba(255,255,255,0.02);
-  }
-}
-
-/* ── Buscador IA — Animaciones del Dropdown ─────────────────────────────── */
-
-/* Fade-in suave para el contenedor del dropdown */
-@keyframes fade-in {
-  from { opacity: 0; transform: translateY(-6px) scale(0.99); }
-  to   { opacity: 1; transform: translateY(0)    scale(1);    }
-}
-
-.animate-fade-in {
-  animation: fade-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* Slide-in-up escalonado para cada ítem del dropdown */
-@keyframes slide-in-up {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0);   }
-}
-
-.animate-slide-in-up {
-  animation: slide-in-up 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-

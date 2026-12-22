@@ -1,36 +1,18 @@
 /**
  * API Route: /api/embed-producto
- * ================================================================
- * Genera el vector de embedding (768 dims) de un producto y lo
- * guarda en Firestore usando Firebase Admin SDK.
- *
- * Este endpoint es llamado automáticamente por el POS (firebaseSync.cjs)
- * después de sincronizar un producto a Firestore.
- *
- * POST /api/embed-producto
- * Headers: x-embed-secret: <EMBED_SECRET>
- * Body: {
- *   productoId: string,
- *   nombre: string,
- *   descripcion?: string,
- *   categoria?: string,
- *   etiquetas?: string[] | string,
- *   precio?: number,
- *   unidadMedida?: string,
- *   disponible?: boolean
- * }
- * ================================================================
+ * Genera el vector de embedding (768 dims) de un producto y lo guarda en Firestore.
+ * Protegido fail-closed con x-embed-secret (Desktop POS) o Bearer Firebase ID Token (AE_POS).
  */
 
 import { NextResponse } from 'next/server';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { getGenAIClient, invalidateProductosCache } from '@/lib/rag/ragService';
+import { verifyPosAdminOrEditorRequest } from '@/lib/firebase/verifyAuth';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimiter';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30; // Next.js: máximo 30s para esta función serverless
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
+export const maxDuration = 30;
 
 function getAdminDb() {
   if (getApps().length === 0) {
@@ -41,72 +23,54 @@ function getAdminDb() {
   return getFirestore();
 }
 
-/**
- * Parsea las etiquetas que pueden llegar como string JSON,
- * objeto, o array desde el POS.
- */
 function parsearEtiquetas(raw: unknown): string[] {
   if (!raw) return [];
-  if (Array.isArray(raw)) return raw.filter(e => typeof e === 'string');
-  if (typeof raw === 'object') return Object.values(raw as Record<string, unknown>).filter(e => typeof e === 'string') as string[];
+  if (Array.isArray(raw)) return raw.filter((e): e is string => typeof e === 'string');
+  if (typeof raw === 'object') return Object.values(raw as Record<string, unknown>).filter((e): e is string => typeof e === 'string');
   if (typeof raw === 'string') {
     let val: unknown = raw;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       try {
         val = JSON.parse(val as string);
-        if (Array.isArray(val)) return (val as unknown[]).filter(e => typeof e === 'string') as string[];
-        if (typeof val !== 'string') return [];
+        if (Array.isArray(val)) return val.filter((e): e is string => typeof e === 'string');
+        if (typeof val !== 'string') break;
       } catch {
-        return [];
+        return raw.split(',').map((s) => s.trim()).filter(Boolean);
       }
     }
   }
   return [];
 }
 
-/**
- * Infiere conceptos clave y necesidades a partir del nombre y categoría del producto.
- */
 function inferirConceptosSemanticos(nombre: string, categoria: string, desc: string): string[] {
   const texto = `${nombre} ${categoria} ${desc}`.toLowerCase();
   const conceptos: string[] = [];
 
-  // Proteína
-  if (texto.includes('pollo') || texto.includes('carne') || texto.includes('huevo') || texto.includes('queso') || texto.includes('pescado') || texto.includes('atun') || texto.includes('patasca') || texto.includes('carnero')) {
+  if (/pollo|carne|huevo|queso|pescado|atun|patasca|carnero/.test(texto)) {
     conceptos.push('proteina', 'alimento proteico', 'desarrollo muscular', 'fuerza');
   }
-  // Hidratación
-  if (texto.includes('agua') || texto.includes('sporade') || texto.includes('gatorade') || texto.includes('rehidratante') || texto.includes('cielo') || texto.includes('mineral') || texto.includes('isotonica') || texto.includes('electrolito')) {
+  if (/agua|sporade|gatorade|rehidratante|cielo|mineral|isotonica|electrolito/.test(texto)) {
     conceptos.push('hidratacion', 'rehidratacion', 'calmar la sed', 'electrolitos', 'deporte');
   }
-  // Desayuno
-  if (texto.includes('pan') || texto.includes('leche') || texto.includes('huevo') || texto.includes('queso') || texto.includes('avena') || texto.includes('yogurt') || texto.includes('platano')) {
+  if (/pan|leche|huevo|queso|avena|yogurt|platano/.test(texto)) {
     conceptos.push('desayuno', 'primera comida del dia', 'manana');
   }
-  // Almuerzo
-  if (texto.includes('arroz') || texto.includes('fideo') || texto.includes('tallarin') || texto.includes('pollo') || texto.includes('menu') || texto.includes('aderezo') || texto.includes('papa') || texto.includes('lenteja')) {
+  if (/arroz|fideo|tallarin|pollo|menu|aderezo|papa|lenteja/.test(texto)) {
     conceptos.push('almuerzo', 'segundo', 'comida criolla', 'guiso');
   }
-  // Limpieza
-  if (texto.includes('lejia') || texto.includes('clorox') || texto.includes('desinfectante') || texto.includes('limpieza') || texto.includes('cloro') || texto.includes('aseo')) {
+  if (/lejia|clorox|desinfectante|limpieza|cloro|aseo/.test(texto)) {
     conceptos.push('limpieza', 'desinfeccion', 'aseo del hogar', 'higiene');
   }
-  // Antojo / Dulce
-  if (texto.includes('chocolate') || texto.includes('sublime') || texto.includes('galleta') || texto.includes('casino') || texto.includes('morocha') || texto.includes('lentejas') || texto.includes('dulce')) {
+  if (/chocolate|sublime|galleta|casino|morocha|lentejas|dulce/.test(texto)) {
     conceptos.push('antojo dulce', 'snack', 'golosina', 'piqueo');
   }
-  // Carbohidratos / Energía
-  if (texto.includes('arroz') || texto.includes('fideo') || texto.includes('papa') || texto.includes('pan') || texto.includes('harina') || texto.includes('avena')) {
+  if (/arroz|fideo|papa|pan|harina|avena/.test(texto)) {
     conceptos.push('carbohidratos', 'energia');
   }
 
   return conceptos;
 }
 
-/**
- * Construye el texto enriquecido para generar el embedding.
- * IMPORTANTE: Formato estructurado y enriquecido ontológicamente para máxima precisión semántica.
- */
 function construirTextoRAG(p: {
   nombre: string;
   categoria?: string;
@@ -124,12 +88,12 @@ function construirTextoRAG(p: {
   ];
 
   if (p.descripcion && p.descripcion.trim()) {
-    partes.push(`Descripción: ${p.descripcion.trim()}`);
+    partes.push(`Descripción: ${p.descripcion.trim().slice(0, 800)}`);
   }
 
   const etiquetas = parsearEtiquetas(p.etiquetas);
   if (etiquetas.length > 0) {
-    partes.push(`Etiquetas: ${etiquetas.join(', ')}`);
+    partes.push(`Etiquetas: ${etiquetas.slice(0, 30).join(', ')}`);
   }
 
   const conceptos = inferirConceptosSemanticos(p.nombre, p.categoria || '', p.descripcion || '');
@@ -146,7 +110,7 @@ function construirTextoRAG(p: {
   }
 
   if (p.esPrincipalWeb) {
-    partes.push(`Familia de productos con múltiples presentaciones`);
+    partes.push('Familia de productos con múltiples presentaciones');
   }
 
   partes.push(`Disponible: ${p.disponible !== false ? 'Sí' : 'No'}`);
@@ -158,72 +122,83 @@ function construirTextoRAG(p: {
   return partes.join('. ');
 }
 
-// ── Handler ────────────────────────────────────────────────────────────────────
-
 export async function POST(request: Request) {
-  // 1. Verificar secret de seguridad
-  const embedSecret = process.env.EMBED_SECRET;
-  const requestSecret = request.headers.get('x-embed-secret');
+  const clientIp = getClientIp(request);
+  const limit = checkRateLimit(clientIp, 60, 60_000, 'embed-producto');
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: 'Demasiadas solicitudes' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+    );
+  }
 
-  if (embedSecret && requestSecret !== embedSecret) {
-    console.warn('[embed-producto] Intento de acceso no autorizado.');
+  const authorized = await verifyPosAdminOrEditorRequest(request, 'x-embed-secret');
+  if (!authorized) {
+    console.warn('[embed-producto] Intento de acceso no autorizado bloqueado.');
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
   }
 
-  let body: any;
+  let body: Record<string, unknown>;
   try {
-    body = await request.json();
+    body = (await request.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: 'Body inválido' }, { status: 400 });
   }
 
-  const { productoId, nombre, descripcion, categoria, etiquetas, precio, unidadMedida, disponible, etiquetaVariante, esPrincipalWeb } = body;
+  const {
+    productoId,
+    nombre,
+    descripcion,
+    categoria,
+    etiquetas,
+    precio,
+    unidadMedida,
+    disponible,
+    etiquetaVariante,
+    esPrincipalWeb,
+  } = body || {};
 
-  if (!productoId || typeof productoId !== 'string') {
-    return NextResponse.json({ error: 'productoId es requerido' }, { status: 400 });
+  if (!productoId || typeof productoId !== 'string' || productoId.length > 128) {
+    return NextResponse.json({ error: 'productoId válido es requerido' }, { status: 400 });
   }
-  if (!nombre || typeof nombre !== 'string' || !nombre.trim()) {
-    return NextResponse.json({ error: 'nombre es requerido' }, { status: 400 });
+  if (!nombre || typeof nombre !== 'string' || !nombre.trim() || nombre.length > 300) {
+    return NextResponse.json({ error: 'nombre válido es requerido' }, { status: 400 });
   }
 
-  // 2. Construir texto RAG
-  const textoRAG = construirTextoRAG({ 
-    nombre, 
-    descripcion, 
-    categoria, 
-    etiquetas, 
-    precio, 
-    unidadMedida, 
-    disponible, 
-    etiquetaVariante, 
-    esPrincipalWeb 
+  const textoRAG = construirTextoRAG({
+    nombre: nombre.trim(),
+    descripcion: typeof descripcion === 'string' ? descripcion : undefined,
+    categoria: typeof categoria === 'string' ? categoria : undefined,
+    etiquetas,
+    precio: typeof precio === 'number' ? precio : undefined,
+    unidadMedida: typeof unidadMedida === 'string' ? unidadMedida : undefined,
+    disponible: typeof disponible === 'boolean' ? disponible : undefined,
+    etiquetaVariante: typeof etiquetaVariante === 'string' ? etiquetaVariante : undefined,
+    esPrincipalWeb: typeof esPrincipalWeb === 'boolean' ? esPrincipalWeb : undefined,
   });
 
-  // 3. Generar embedding con Gemini
-  const apiKey = process.env.GEMINI_API_KEY;
+  const genAI = getGenAIClient();
   const modelo = process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2';
 
-  if (!apiKey) {
-    console.error('[embed-producto] GEMINI_API_KEY no configurada.');
+  if (!genAI) {
     return NextResponse.json({ error: 'GEMINI_API_KEY no configurada' }, { status: 500 });
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(apiKey);
     const embeddingModel = genAI.getGenerativeModel({ model: modelo });
-    let embeddingValues: number[] = [];
+    let embeddingValues: number[];
     try {
-      const result = await embeddingModel.embedContent({
+      const embedReq: Parameters<typeof embeddingModel.embedContent>[0] & { outputDimensionality?: number } = {
         content: { role: 'user', parts: [{ text: textoRAG }] },
-        outputDimensionality: 768
-      } as any);
+        outputDimensionality: 768,
+      };
+      const result = await embeddingModel.embedContent(embedReq);
       embeddingValues = result.embedding.values.slice(0, 768);
     } catch {
       const fallback = await embeddingModel.embedContent(textoRAG);
       embeddingValues = fallback.embedding.values.slice(0, 768);
     }
 
-    // 4. Guardar en Firestore con Admin SDK
     const adminDb = getAdminDb();
     await adminDb.collection('productos').doc(productoId).update({
       texto_rag: textoRAG,
@@ -231,19 +206,16 @@ export async function POST(request: Request) {
       embedding_generado_en: new Date().toISOString(),
     });
 
-    console.log(`[embed-producto] ✅ Embedding de ${embeddingValues.length} dims guardado para: "${nombre}" (${productoId})`);
+    invalidateProductosCache();
 
     return NextResponse.json({
       success: true,
       productoId,
       dims: embeddingValues.length,
-      texto_rag: textoRAG,
     });
-  } catch (err: any) {
-    console.error(`[embed-producto] ❌ Error generando embedding para "${nombre}":`, err.message);
-    return NextResponse.json(
-      { error: 'Error generando embedding', detalle: err.message },
-      { status: 500 }
-    );
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[embed-producto] Error generando embedding para "${nombre}":`, msg);
+    return NextResponse.json({ error: 'Error generando embedding' }, { status: 500 });
   }
 }
