@@ -1,4 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import {
+  matchesFamilyParentName,
+  groupProductsIntoCatalog,
+  isProductOutOfStock,
+  buildCartDisplayName,
+} from './utils/catalogHelpers';
+import type { Producto } from '@/types/producto';
 
 /**
  * Función de mapeo de Banner idéntica a mapFirestoreBanner en actions.ts
@@ -67,5 +74,80 @@ describe('Tienda-web actions.ts - Product Soft-Delete Unit Tests', () => {
     const prod = mapTestProduct({ nombre: 'Azúcar', disponible: true, eliminado: false }, 'p2');
     expect(prod.disponible).toBe(true);
     expect(prod.eliminado).toBe(false);
+  });
+});
+
+describe('Catalog family grouping & stock helpers', () => {
+  it('evita falsos positivos por subcadena al agrupar familias por nombre', () => {
+    expect(matchesFamilyParentName('Pan Francés 6 und', 'Pan')).toBe(true);
+    expect(matchesFamilyParentName('Pan - Integral', 'Pan')).toBe(true);
+    expect(matchesFamilyParentName('Empanada de Pollo', 'Pan')).toBe(false);
+    expect(matchesFamilyParentName('Champán Navideño', 'Pan')).toBe(false);
+  });
+
+  it('agrupa variantes hijas en su familia y conserva productos independientes sin falsos positivos', () => {
+    const productos: Producto[] = [
+      {
+        id: 'fam-pan',
+        nombre: 'Pan',
+        descripcion: '',
+        categoria: 'Panadería',
+        precio: 1.0,
+        unidadMedida: 'UND',
+        disponible: true,
+        destacado: false,
+        esPrincipalWeb: true,
+        stock: 0,
+      },
+      {
+        id: 'pan-frances',
+        nombre: 'Pan Francés',
+        descripcion: '',
+        categoria: 'Panadería',
+        precio: 0.4,
+        unidadMedida: 'UND',
+        disponible: true,
+        destacado: false,
+        stock: 30,
+      },
+      {
+        id: 'empanada-1',
+        nombre: 'Empanada de Carne',
+        descripcion: '',
+        categoria: 'Panadería',
+        precio: 4.5,
+        unidadMedida: 'UND',
+        disponible: true,
+        destacado: false,
+        stock: 10,
+      },
+    ];
+
+    const grouped = groupProductsIntoCatalog(productos);
+    expect(grouped).toHaveLength(2);
+    const familiaPan = grouped.find((p) => p.id === 'fam-pan');
+    const empanada = grouped.find((p) => p.id === 'empanada-1');
+
+    expect(familiaPan?.presentaciones?.map((pr) => pr.id)).toEqual(['pan-frances']);
+    expect(empanada).toBeDefined();
+    expect(buildCartDisplayName(empanada!, empanada!.presentaciones![0])).toBe('Empanada de Carne');
+  });
+
+  it('detecta correctamente productos y familias agotadas por stock real', () => {
+    const agotado: Producto = {
+      id: 'p-out',
+      nombre: 'Leche Agotada',
+      descripcion: '',
+      categoria: 'Lácteos',
+      precio: 4.5,
+      unidadMedida: 'UND',
+      disponible: true,
+      destacado: false,
+      stock: 0,
+    };
+    const disponible = { ...agotado, id: 'p-ok', stock: 5 };
+
+    expect(isProductOutOfStock(agotado)).toBe(true);
+    expect(isProductOutOfStock(disponible)).toBe(false);
   });
 });

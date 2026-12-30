@@ -8,10 +8,11 @@ import { AvisoGlobal } from "@/components/ui/ComunidadSection";
 import Footer from "@/components/ui/Footer";
 import WhatsAppFAB from "@/components/ui/WhatsAppFAB";
 import Toast from "@/components/ui/Toast";
+import { getSiteUrl, sanitizeWhatsAppNumber, serializeJsonLd } from "@/lib/utils/security";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://minimarket-flor.vercel.app";
+const SITE_URL = getSiteUrl();
 
 export async function generateMetadata(): Promise<Metadata> {
   const [config, empresa] = await Promise.all([getWebConfig(), getEmpresaConfig()]);
@@ -65,8 +66,8 @@ export default async function RootLayout({
   ]);
 
   const storeName = config?.nombreTienda || empresa?.nombreComercial || "Minimarket Flor";
-  const rawPhone = (config?.whatsapp || empresa?.telefono || "51970560023").replace(/[^\d+]/g, "");
-  const formattedPhone = rawPhone.startsWith("+") ? rawPhone : `+${rawPhone}`;
+  const rawPhone = sanitizeWhatsAppNumber(config?.whatsapp || empresa?.telefono);
+  const formattedPhone = `+${rawPhone}`;
   const streetAddress = config?.ubicacion || empresa?.direccionFiscal || "Av. Principal 123";
 
   const jsonLd = {
@@ -89,7 +90,7 @@ export default async function RootLayout({
       <head>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
       </head>
       <body className="min-h-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-50">

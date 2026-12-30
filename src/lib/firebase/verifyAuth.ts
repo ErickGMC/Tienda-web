@@ -3,8 +3,14 @@
  * Verificación fail-closed para endpoints administrativos (/api/revalidate y /api/embed-producto).
  * Soporta:
  *  1) Header secreto de servidor a servidor (Desktop POS): x-revalidate-secret / x-embed-secret
+ *     comparado en tiempo constante con crypto.timingSafeEqual.
  *  2) Firebase ID Token (Mobile POS AE_POS): Authorization: Bearer <idToken>
+ *     con timeouts acotados para no colgar funciones serverless.
  */
+
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+const EXTERNAL_FETCH_TIMEOUT_MS = 8_000;
 
 const ALLOWED_PERMISSIONS = new Set([
   'all',
@@ -17,6 +23,13 @@ const ALLOWED_PERMISSIONS = new Set([
   'inventario:editar',
 ]);
 
+export function constantTimeSecretEquals(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const hashA = createHash('sha256').update(provided, 'utf8').digest();
+  const hashB = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(hashA, hashB);
+}
+
 export async function verifyPosAdminOrEditorRequest(
   request: Request,
   secretHeaderName: 'x-revalidate-secret' | 'x-embed-secret'
@@ -24,7 +37,7 @@ export async function verifyPosAdminOrEditorRequest(
   const configuredSecret = (process.env.EMBED_SECRET || process.env.REVALIDATE_SECRET || '').trim();
   const providedSecret = (request.headers.get(secretHeaderName) || '').trim();
 
-  if (configuredSecret.length >= 8 && providedSecret === configuredSecret) {
+  if (configuredSecret.length >= 8 && constantTimeSecretEquals(providedSecret, configuredSecret)) {
     return true;
   }
 
@@ -50,6 +63,7 @@ export async function verifyFirebaseStaffIdToken(idToken: string): Promise<boole
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
         cache: 'no-store',
+        signal: AbortSignal.timeout(EXTERNAL_FETCH_TIMEOUT_MS),
       }
     );
     if (!authRes.ok) return false;
@@ -64,6 +78,7 @@ export async function verifyFirebaseStaffIdToken(idToken: string): Promise<boole
       {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
+        signal: AbortSignal.timeout(EXTERNAL_FETCH_TIMEOUT_MS),
       }
     );
     if (!docRes.ok) return false;

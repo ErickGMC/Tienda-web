@@ -4,6 +4,7 @@ import React, { memo } from 'react';
 import { Producto } from '@/types/producto';
 import { Layers, ArrowRight, Star } from 'lucide-react';
 import Image from 'next/image';
+import { isProductOutOfStock } from '@/lib/utils/catalogHelpers';
 
 interface ProductCardProps {
   producto: Producto;
@@ -20,6 +21,7 @@ function ProductCardComponent({
 }: ProductCardProps) {
   const totalOpciones = producto.presentaciones ? producto.presentaciones.length : 0;
   const tieneMultiplesPresentaciones = totalOpciones > 1;
+  const agotado = isProductOutOfStock(producto);
   const debeMostrarPrecio = Boolean(showPrices && producto.mostrarPrecioWeb !== false && producto.precio > 0);
   const tieneRangoPrecios = Boolean(producto.precioMax && producto.precioMax > producto.precio);
 
@@ -32,14 +34,16 @@ function ProductCardComponent({
       onClick={handleClick}
       role="button"
       tabIndex={0}
-      aria-label={`Ver opciones de ${producto.nombre}`}
+      aria-label={`Ver opciones de ${producto.nombre}${agotado ? ' (Agotado)' : ''}`}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           handleClick();
         }
       }}
-      className="group relative flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden hover:shadow-xl hover:border-amber-400 dark:hover:border-amber-500/50 hover:-translate-y-1 transition-all duration-300 ease-out cursor-pointer select-none"
+      className={`group relative flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden hover:shadow-xl hover:border-amber-400 dark:hover:border-amber-500/50 hover:-translate-y-1 transition-all duration-300 ease-out cursor-pointer select-none ${
+        agotado ? 'opacity-80' : ''
+      }`}
     >
       {/* Área de Imagen Representativa */}
       <div className="relative aspect-square w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
@@ -50,7 +54,9 @@ function ProductCardComponent({
             fill
             priority={priority}
             sizes="(max-width: 640px) 48vw, (max-width: 1024px) 31vw, 23vw"
-            className="object-cover group-hover:scale-105 transition-transform duration-500"
+            className={`object-cover group-hover:scale-105 transition-transform duration-500 ${
+              agotado ? 'grayscale-[45%]' : ''
+            }`}
           />
         ) : (
           <div className="w-full h-full bg-slate-100 dark:bg-slate-800/80 flex flex-col items-center justify-center p-4 text-center border-b border-slate-200 dark:border-slate-800">
@@ -69,7 +75,11 @@ function ProductCardComponent({
             {producto.categoria}
           </div>
 
-          {tieneMultiplesPresentaciones ? (
+          {agotado ? (
+            <div className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-rose-600/95 backdrop-blur-sm rounded-full text-[10px] sm:text-xs font-bold text-white shadow-sm shrink-0">
+              Agotado
+            </div>
+          ) : tieneMultiplesPresentaciones ? (
             <div className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-purple-600/90 backdrop-blur-sm rounded-full text-[10px] sm:text-xs font-bold text-white shadow-sm flex items-center gap-1 shrink-0">
               <Layers className="w-3 h-3 text-white shrink-0" />
               <span>{totalOpciones} Opciones</span>
@@ -95,7 +105,11 @@ function ProductCardComponent({
           </p>
         ) : (
           <p className="text-xs text-slate-400 mb-3">
-            {tieneMultiplesPresentaciones ? `${totalOpciones} presentaciones en tienda` : 'Disponible en tienda'}
+            {agotado
+              ? 'Sin stock temporal — consultar reposición'
+              : tieneMultiplesPresentaciones
+                ? `${totalOpciones} presentaciones en tienda`
+                : 'Disponible en tienda'}
           </p>
         )}
 
@@ -114,7 +128,7 @@ function ProductCardComponent({
             </div>
           ) : (
             <span className="text-xs font-bold text-amber-600 dark:text-amber-400 group-hover:text-amber-500">
-              {tieneMultiplesPresentaciones ? 'Ver presentaciones' : 'Consultar'}
+              {agotado ? 'Consultar llegada' : tieneMultiplesPresentaciones ? 'Ver presentaciones' : 'Consultar'}
             </span>
           )}
 

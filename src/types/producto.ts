@@ -1,16 +1,38 @@
-export type CategoriaProducto = 
+export type CategoriaProducto =
   | 'Abarrotes'
   | 'Bebidas'
   | 'Golosinas'
+  | 'Lácteos'
+  | 'Carnes'
   | 'Verduras'
   | 'Frutas'
+  | 'Panadería'
   | 'Aseo y limpieza'
   | 'Ferreteria y electricidad'
   | 'Bazar'
   | 'Medicina'
   | 'Libreria'
   | 'Ocasión y Otros'
-  | 'Otros';
+  | 'Otros'
+  | (string & {});
+
+export type UnidadMedida =
+  | 'unidad'
+  | 'kg'
+  | 'litro'
+  | 'servicio'
+  | 'variable'
+  | 'UND'
+  | 'KG'
+  | 'GR'
+  | 'LT'
+  | 'PAQ'
+  | 'CAJA'
+  | 'BOL'
+  | 'DOC'
+  | 'BOT'
+  | 'LATA'
+  | (string & {});
 
 export interface PresentacionVariante {
   id: string;
@@ -31,7 +53,7 @@ export interface Producto {
   categoria: CategoriaProducto;
   precio: number;
   precioMax?: number; // Si hay múltiples variantes con distintos precios
-  unidadMedida: 'unidad' | 'kg' | 'litro' | 'servicio' | 'variable';
+  unidadMedida: UnidadMedida;
   imagenUrl?: string;
   disponible: boolean;
   destacado: boolean; // Para mostrar en la pantalla principal o hero
@@ -46,14 +68,6 @@ export interface Producto {
   presentaciones?: PresentacionVariante[]; // Variantes agrupadas bajo esta familia
 
   // ── Campos RAG / Búsqueda Semántica ──
-  /** Representación textual enriquecida para generar el vector de embedding.
-   *  Construida automáticamente al guardar/editar el producto desde el POS.
-   *  Ej: "Producto: Leche Gloria 1L. Categoría: Abarrotes. Descripción: ..."
-   */
   texto_rag?: string;
-  /** Vector de 768 dimensiones generado por text-embedding-004 de Gemini.
-   *  Almacenado como VectorValue en Firestore para usar findNearest().
-   *  En el cliente se expone como number[] tras la deserialización.
-   */
   embedding?: number[];
 }

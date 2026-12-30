@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { useTiendaStore } from '@/lib/store';
 import { MessageCircle, ShoppingBag } from 'lucide-react';
 import type { WebConfig, EmpresaConfig } from '@/lib/actions';
+import { buildWhatsAppUrl, openExternalSafe } from '@/lib/utils/security';
 
 interface WhatsAppFABProps {
   initialConfig?: WebConfig;
@@ -18,11 +19,6 @@ export default function WhatsAppFAB({ initialConfig, initialEmpresa }: WhatsAppF
 
   const effectiveConfig = config || initialConfig;
   const effectiveEmpresa = empresa || initialEmpresa;
-  const telefonoStr = (
-    effectiveConfig?.whatsapp ||
-    effectiveEmpresa?.telefono ||
-    '51970560023'
-  ).replace(/\D/g, '');
 
   const totalUnits = mounted
     ? consultaList.reduce((acc, item) => acc + (item.cantidad || 1), 0)
@@ -34,9 +30,9 @@ export default function WhatsAppFAB({ initialConfig, initialEmpresa }: WhatsAppF
       return;
     }
 
-    const storeName = effectiveConfig?.nombreTienda || 'Minimarket Flor';
+    const storeName = effectiveConfig?.nombreTienda || effectiveEmpresa?.nombreComercial || 'Minimarket Flor';
     const mensaje = `Hola ${storeName}, estoy visitando su catálogo virtual y quisiera hacer una consulta.`;
-    window.open(`https://wa.me/${telefonoStr}?text=${encodeURIComponent(mensaje)}`, '_blank');
+    openExternalSafe(buildWhatsAppUrl(effectiveConfig?.whatsapp || effectiveEmpresa?.telefono, mensaje));
   };
 
   return (

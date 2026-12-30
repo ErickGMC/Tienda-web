@@ -1,12 +1,14 @@
-import { MetadataRoute } from 'next'
- 
+import { MetadataRoute } from 'next';
+import { getSiteUrl } from '@/lib/utils/security';
+
 export default function robots(): MetadataRoute.Robots {
+  const baseUrl = getSiteUrl();
   return {
     rules: {
-      userAgent: '*', // Permite a todos los bots (Google, Bing, ChatGPT, etc.)
+      userAgent: '*',
       allow: '/',
-      disallow: '/private/',
+      disallow: ['/api/', '/private/'],
     },
-    sitemap: 'https://minimarket-flor.com/sitemap.xml', // Asegúrate de actualizar este dominio
-  }
+    sitemap: `${baseUrl}/sitemap.xml`,
+  };
 }

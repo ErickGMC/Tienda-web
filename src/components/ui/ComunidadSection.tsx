@@ -1,41 +1,62 @@
 'use client'
 
 import { useState, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { Phone, AlertCircle, Info, X } from 'lucide-react'
 import { ComunidadConfig } from '@/lib/actions'
+import { buildWhatsAppUrl } from '@/lib/utils/security'
 
 const emptySubscribe = () => () => {};
 
+function readDismissedAviso(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem('dismissedAviso') : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedAviso(val: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('dismissedAviso', val);
+    }
+  } catch {
+    // Modo privado estricto o storage bloqueado
+  }
+}
+
 export function AvisoGlobal({ comunidad }: { comunidad: ComunidadConfig }) {
   const [dismissedLocally, setDismissedLocally] = useState(false);
-  const router = useRouter();
   const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   if (!isHydrated || dismissedLocally || !comunidad || !comunidad.avisoGlobal) return null;
-  if (typeof window !== 'undefined' && localStorage.getItem('dismissedAviso') === comunidad.avisoGlobal) {
+  if (readDismissedAviso() === comunidad.avisoGlobal) {
     return null;
   }
 
-  const handleDismiss = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDismiss = () => {
     setDismissedLocally(true);
-    localStorage.setItem('dismissedAviso', comunidad.avisoGlobal!);
+    writeDismissedAviso(comunidad.avisoGlobal!);
   };
 
   return (
-    <div 
-      onClick={() => router.push('/nosotros')}
-      className="bg-amber-500 text-amber-950 px-4 py-2 flex items-center justify-between gap-2 text-sm font-medium z-40 relative group hover:bg-amber-400 transition-colors cursor-pointer"
+    <div
+      role="region"
+      aria-label="Aviso comunitario"
+      className="bg-amber-500 text-amber-950 px-4 py-2 flex items-center justify-between gap-2 text-sm font-medium z-40 relative group hover:bg-amber-400 transition-colors"
     >
-      <div className="flex-1 flex items-center justify-center gap-2">
+      <Link
+        href="/nosotros"
+        className="flex-1 flex items-center justify-center gap-2 focus:outline-none focus:underline"
+      >
         <AlertCircle className="w-5 h-5 shrink-0" />
         <span className="text-center group-hover:underline">{comunidad.avisoGlobal}</span>
-      </div>
-      <button 
+      </Link>
+      <button
+        type="button"
         onClick={handleDismiss}
-        className="p-1 hover:bg-amber-600/20 rounded-full transition-colors"
+        className="p-1 hover:bg-amber-600/20 rounded-full transition-colors cursor-pointer"
         aria-label="Cerrar aviso"
       >
         <X className="w-4 h-4" />
@@ -117,20 +138,22 @@ export function AnunciosSection({ comunidad }: { comunidad: ComunidadConfig }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {comunidad.anuncios.map(anuncio => {
           const digits = (anuncio.telefono || '').replace(/\D/g, '');
-          const waNumber = digits.startsWith('51') && digits.length >= 11 ? digits : `51${digits}`;
+          const hasValidPhone = digits.length >= 6;
           return (
           <div key={anuncio.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col h-full">
             <h4 className="font-bold text-slate-800 dark:text-white text-base mb-1">{anuncio.nombre}</h4>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4 flex-1">{anuncio.descripcion}</p>
-            <a 
-              href={`https://wa.me/${waNumber}`} 
-              target="_blank" 
-              rel="noopener noreferrer"
-              className="mt-auto flex items-center justify-center gap-2 w-full py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl text-sm font-semibold transition-colors"
-            >
-              <Phone className="w-4 h-4" />
-              Contactar: {anuncio.telefono}
-            </a>
+            {hasValidPhone && (
+              <a 
+                href={buildWhatsAppUrl(anuncio.telefono)} 
+                target="_blank" 
+                rel="noopener noreferrer"
+                className="mt-auto flex items-center justify-center gap-2 w-full py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl text-sm font-semibold transition-colors"
+              >
+                <Phone className="w-4 h-4" />
+                Contactar: {anuncio.telefono}
+              </a>
+            )}
           </div>
           );
         })}

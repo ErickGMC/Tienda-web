@@ -1,10 +1,58 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import { Producto } from '../types/producto';
 import { WebConfig, EmpresaConfig } from './actions';
 
 export interface ConsultaCartItem extends Producto {
   cantidad: number;
+}
+
+const safeLocalStorage: StateStorage = {
+  getItem: (name) => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(name, value);
+      }
+    } catch {
+      // Ignorar cuota llena o modo privado estricto sin romper la app
+    }
+  },
+  removeItem: (name) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(name);
+      }
+    } catch {
+      // Ignorar entornos sin acceso a storage
+    }
+  },
+};
+
+export function sanitizePersistedConsultaList(raw: unknown): ConsultaCartItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is ConsultaCartItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as ConsultaCartItem).id === 'string' &&
+        (item as ConsultaCartItem).id.trim().length > 0 &&
+        typeof (item as ConsultaCartItem).nombre === 'string' &&
+        (item as ConsultaCartItem).nombre.trim().length > 0
+    )
+    .slice(0, 100)
+    .map((item) => ({
+      ...item,
+      precio: Number.isFinite(Number(item.precio)) && Number(item.precio) >= 0 ? Number(item.precio) : 0,
+      cantidad: Math.max(1, Math.min(99, Math.round(Number(item.cantidad) || 1))),
+    }));
 }
 
 interface TiendaState {
@@ -139,7 +187,7 @@ export const useTiendaStore = create<TiendaState>()(
     }),
     {
       name: 'minimarket_flor_lista_v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeLocalStorage),
       // Solo persistimos la lista de compras del cliente para no guardar estados efímeros de búsqueda
       partialize: (state) => ({
         consultaList: state.consultaList.map((item) => ({
@@ -147,6 +195,13 @@ export const useTiendaStore = create<TiendaState>()(
           cantidad: item.cantidad || 1,
         })),
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState as Partial<TiendaState> | undefined;
+        return {
+          ...currentState,
+          consultaList: sanitizePersistedConsultaList(persisted?.consultaList),
+        };
+      },
     }
   )
 );

@@ -5,6 +5,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { getWebConfig, getEmpresaConfig } from '@/lib/actions';
 import {
   getIAConfig,
   getGenAIClient,
@@ -35,17 +36,28 @@ export interface ComboResponse {
   descripcion: string;
   productos: ProductoCombo[];
   totalEstimado: number;
+  preciosOcultos?: boolean;
 }
 
 export async function POST(request: Request) {
   try {
-    const iaConfig = await getIAConfig();
+    const [iaConfig, webConfig, empresaConfig] = await Promise.all([
+      getIAConfig(),
+      getWebConfig(),
+      getEmpresaConfig(),
+    ]);
     if (!iaConfig.iaCombosHabilitada) {
       return NextResponse.json(
         { error: 'IA_DISABLED', mensaje: 'El servicio de IA de combos está temporalmente deshabilitado.' },
         { status: 503 }
       );
     }
+
+    const mostrarPreciosGlobal = Boolean(webConfig?.mostrarPrecios);
+    const storeName =
+      webConfig?.nombreTienda?.trim() ||
+      empresaConfig?.nombreComercial?.trim() ||
+      'Minimarket Flor';
 
     const clientIp = getClientIp(request);
     const limit = checkRateLimit(clientIp, 10, 60_000, 'combos-ia');
@@ -69,9 +81,10 @@ export async function POST(request: Request) {
     }
 
     const solicitudLimpia = solicitud.trim().replace(/\s+/g, ' ');
+    const comboCacheKey = `${mostrarPreciosGlobal ? 'p1' : 'p0'}:${solicitudLimpia}`;
 
     // 1. Respuesta en 0ms y 0 tokens para combos frecuentes o chips sugeridos
-    const cachedCombo = getCachedCombo<ComboResponse>(solicitudLimpia);
+    const cachedCombo = getCachedCombo<ComboResponse>(comboCacheKey);
     if (cachedCombo) {
       return NextResponse.json(cachedCombo, { headers: { 'X-Combo-Cache': 'HIT' } });
     }
@@ -114,26 +127,33 @@ export async function POST(request: Request) {
 
     const generarComboAlgoritmico = () => {
       const topProds = productosRelevantes.slice(0, 5);
-      const productosCombo: ProductoCombo[] = topProds.map((prod) => ({
-        id: prod.id,
-        nombre: prod.nombre,
-        precio: prod.precio,
-        cantidad: 1,
-        subtotal: Math.round(prod.precio * 100) / 100,
-        imagenUrl: prod.imagenUrl,
-        mostrarPrecioWeb: prod.mostrarPrecioWeb !== false,
-        tier: 1,
-      }));
+      const productosCombo: ProductoCombo[] = topProds.map((prod) => {
+        const showItemPrice = mostrarPreciosGlobal && prod.mostrarPrecioWeb !== false && prod.precio > 0;
+        const visiblePrice = showItemPrice ? prod.precio : 0;
+        return {
+          id: prod.id,
+          nombre: prod.nombre,
+          precio: visiblePrice,
+          cantidad: 1,
+          subtotal: showItemPrice ? Math.round(prod.precio * 100) / 100 : 0,
+          imagenUrl: prod.imagenUrl,
+          mostrarPrecioWeb: showItemPrice,
+          tier: 1,
+        };
+      });
 
-      const totalEstimado = Math.round(
-        productosCombo.reduce((acc, p) => acc + (p.mostrarPrecioWeb !== false ? p.subtotal : 0), 0) * 100
-      ) / 100;
+      const totalEstimado = mostrarPreciosGlobal
+        ? Math.round(
+            productosCombo.reduce((acc, p) => acc + (p.mostrarPrecioWeb ? p.subtotal : 0), 0) * 100
+          ) / 100
+        : 0;
 
       const fallbackRes: ComboResponse = {
         titulo: `Combo: ${solicitudLimpia.slice(0, 28)}`,
         descripcion: 'Seleccionamos los productos más recomendados y disponibles en bodega para tu pedido.',
         productos: productosCombo,
         totalEstimado,
+        preciosOcultos: !mostrarPreciosGlobal,
       };
       return NextResponse.json(fallbackRes);
     };
@@ -145,16 +165,19 @@ export async function POST(request: Request) {
     // Limitar contexto a los 22 candidatos más relevantes para ahorrar tokens de entrada en Gemini
     const catalogoContexto = productosRelevantes
       .slice(0, 22)
-      .map(
-        (p) =>
-          `- ID: ${p.id} | ${p.nombre} | S/ ${p.precio.toFixed(2)} | Cat: ${p.categoria}`
-      )
+      .map((p) => {
+        const priceSegment =
+          mostrarPreciosGlobal && p.mostrarPrecioWeb !== false && p.precio > 0
+            ? ` | S/ ${p.precio.toFixed(2)}`
+            : '';
+        return `- ID: ${p.id} | ${p.nombre}${priceSegment} | Cat: ${p.categoria}`;
+      })
       .join('\n');
 
     const primaryModelName = process.env.GEMINI_GENERATIVE_MODEL || 'gemini-2.5-flash';
     const fallbackModelName = process.env.GEMINI_FALLBACK_GENERATIVE_MODEL || 'gemini-2.0-flash';
 
-    const prompt = `Eres el casero experto de Minimarket Flor (bodega peruana).
+    const prompt = `Eres el casero experto de ${storeName} (bodega peruana).
 Arma un combo coherente con la gastronomía y costumbres del Perú para:
 "${solicitudLimpia}"
 
@@ -164,7 +187,11 @@ ${catalogoContexto}
 REGLAS:
 1. Pon primero los productos principales que resuelven directamente la solicitud y después los complementos.
 2. 'cantidad' es un entero entre 1 y 8 unidades/paquetes (nunca gramos).
-3. Si el cliente indica presupuesto (ej. S/ 20), la suma (precio * cantidad) no debe superarlo.
+3. ${
+      mostrarPreciosGlobal
+        ? 'Si el cliente indica presupuesto (ej. S/ 20), la suma (precio * cantidad) no debe superarlo.'
+        : 'No inventes ni menciones precios en la descripción.'
+    }
 4. Responde SOLO JSON válido sin bloques markdown:
 {"titulo":"Máx 5 palabras","descripcion":"2 oraciones cálidas explicando el combo.","productos":[{"id":"ID_EXACTO","nombre":"Nombre","cantidad":1}]}`;
 
@@ -216,16 +243,18 @@ REGLAS:
 
         const cantidad = Math.min(8, Math.max(1, Math.round(Number(item.cantidad) || 1)));
         const evalOnto = evaluarTierOntologico(prod, queryNorm, tokens);
-        const subtotal = Math.round(prod.precio * cantidad * 100) / 100;
+        const showItemPrice = mostrarPreciosGlobal && prod.mostrarPrecioWeb !== false && prod.precio > 0;
+        const visiblePrice = showItemPrice ? prod.precio : 0;
+        const subtotal = showItemPrice ? Math.round(prod.precio * cantidad * 100) / 100 : 0;
 
         return {
           id: prod.id,
           nombre: prod.nombre,
-          precio: prod.precio,
+          precio: visiblePrice,
           cantidad,
           subtotal,
           imagenUrl: prod.imagenUrl,
-          mostrarPrecioWeb: prod.mostrarPrecioWeb !== false,
+          mostrarPrecioWeb: showItemPrice,
           tier: evalOnto.tier > 0 ? evalOnto.tier : originalIndex + 10,
         };
       })
@@ -237,18 +266,21 @@ REGLAS:
 
     productosCombo.sort((a, b) => (a.tier ?? 99) - (b.tier ?? 99));
 
-    const totalEstimado = Math.round(
-      productosCombo.reduce((acc, p) => acc + (p.mostrarPrecioWeb !== false ? p.subtotal : 0), 0) * 100
-    ) / 100;
+    const totalEstimado = mostrarPreciosGlobal
+      ? Math.round(
+          productosCombo.reduce((acc, p) => acc + (p.mostrarPrecioWeb ? p.subtotal : 0), 0) * 100
+        ) / 100
+      : 0;
 
     const response: ComboResponse = {
       titulo: llmResponse.titulo || 'Combo Personalizado',
       descripcion: llmResponse.descripcion || 'Productos seleccionados según tu solicitud.',
       productos: productosCombo,
       totalEstimado,
+      preciosOcultos: !mostrarPreciosGlobal,
     };
 
-    setCachedCombo(solicitudLimpia, response);
+    setCachedCombo(comboCacheKey, response);
     return NextResponse.json(response, { headers: { 'X-Combo-Cache': 'MISS' } });
   } catch (error: unknown) {
     console.error('[API /combos-ia] Error:', error);

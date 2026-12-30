@@ -7,7 +7,10 @@ import ProductCard from './ProductCard';
 import FamilyDetailDrawer from './FamilyDetailDrawer';
 import HeroCarousel from '@/components/ui/HeroCarousel';
 import { useTiendaStore } from '@/lib/store';
-import { ChevronLeft, ChevronRight, Sparkles, Clock, X, Package } from 'lucide-react';
+import { ORDEN_CATEGORIAS_BASE } from '@/lib/utils/catalogHelpers';
+import { ChevronLeft, ChevronRight, Sparkles, Clock, X, Package, ArrowUpDown } from 'lucide-react';
+
+type CatalogSortOption = 'destacados' | 'nombre_asc' | 'precio_asc' | 'precio_desc';
 
 interface TiendaCatalogProps {
   productos: Producto[];
@@ -15,20 +18,6 @@ interface TiendaCatalogProps {
   config: WebConfig;
   empresa: EmpresaConfig;
 }
-
-const ORDEN_CATEGORIAS_BASE = [
-  'Abarrotes',
-  'Bebidas',
-  'Golosinas',
-  'Verduras',
-  'Frutas',
-  'Aseo y limpieza',
-  'Ferreteria y electricidad',
-  'Bazar',
-  'Medicina',
-  'Libreria',
-  'Ocasión y Otros',
-];
 
 const ITEMS_PER_PAGE = 12;
 
@@ -48,7 +37,12 @@ export default function TiendaCatalog({ productos, banners, config, empresa }: T
   } = useTiendaStore();
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const filterSignature = `${selectedCategory}|${activeSearchTerm}|${searchQuery}`;
+  const [sortBy, setSortBy] = useState<CatalogSortOption>('destacados');
+  const effectiveShowPrices = config?.mostrarPrecios !== undefined ? Boolean(config.mostrarPrecios) : showPrices;
+  const effectiveSort: CatalogSortOption =
+    !effectiveShowPrices && (sortBy === 'precio_asc' || sortBy === 'precio_desc') ? 'destacados' : sortBy;
+
+  const filterSignature = `${selectedCategory}|${activeSearchTerm}|${searchQuery}|${effectiveSort}`;
   const [pageState, setPageState] = useState<{ sig: string; page: number }>({
     sig: filterSignature,
     page: 1,
@@ -70,7 +64,6 @@ export default function TiendaCatalog({ productos, banners, config, empresa }: T
   }, []);
 
   const isSearchActive = Boolean(activeSearchTerm.trim() || searchQuery.trim() || ragProductos !== null);
-  const effectiveShowPrices = config?.mostrarPrecios !== undefined ? Boolean(config.mostrarPrecios) : showPrices;
 
   // Categorías dinámicas calculadas desde el catálogo activo (oculta categorías vacías e incluye nuevas creadas en AE_POS)
   const categoriasDisponibles = useMemo(() => {
@@ -179,11 +172,20 @@ export default function TiendaCatalog({ productos, banners, config, empresa }: T
     });
 
     return filtrados.sort((a, b) => {
+      if (effectiveSort === 'nombre_asc') {
+        return a.nombre.localeCompare(b.nombre, 'es');
+      }
+      if (effectiveSort === 'precio_asc') {
+        return (a.precio || 0) - (b.precio || 0) || a.nombre.localeCompare(b.nombre, 'es');
+      }
+      if (effectiveSort === 'precio_desc') {
+        return (b.precio || 0) - (a.precio || 0) || a.nombre.localeCompare(b.nombre, 'es');
+      }
       if (a.destacado && !b.destacado) return -1;
       if (!a.destacado && b.destacado) return 1;
       return 0;
     });
-  }, [productos, selectedCategory, searchQuery, activeSearchTerm, ragProductos, isSearchActive]);
+  }, [productos, selectedCategory, searchQuery, activeSearchTerm, ragProductos, isSearchActive, effectiveSort]);
 
   const totalPages = Math.ceil(familiasFiltradas.length / ITEMS_PER_PAGE);
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -332,22 +334,51 @@ export default function TiendaCatalog({ productos, banners, config, empresa }: T
       ) : (
         /* Catálogo General */
         <div id="productos-grid">
-          <div className="mb-4 sm:mb-6 flex items-center justify-between pt-0 sm:pt-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white">
-              {selectedCategory === 'Todas' ? 'Catálogo de Productos' : selectedCategory}
-            </h1>
-            <span className="text-xs sm:text-sm text-slate-500 tabular-nums">
-              {familiasFiltradas.length > 0 ? (
-                <>
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    {startIndex + 1}–{Math.min(startIndex + ITEMS_PER_PAGE, familiasFiltradas.length)}
-                  </span>{' '}
-                  de {familiasFiltradas.length}
-                </>
-              ) : (
-                '0 productos'
+          <div className="mb-4 sm:mb-6 flex flex-wrap items-center justify-between gap-3 pt-0 sm:pt-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white">
+                {selectedCategory === 'Todas' ? 'Catálogo de Productos' : selectedCategory}
+              </h1>
+              {selectedCategory !== 'Todas' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('Todas')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-amber-600 cursor-pointer"
+                >
+                  <X className="w-3 h-3" /> Ver todas
+                </button>
               )}
-            </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="inline-flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                <ArrowUpDown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <select
+                  aria-label="Ordenar productos"
+                  value={effectiveSort}
+                  onChange={(e) => setSortBy(e.target.value as CatalogSortOption)}
+                  className="bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                >
+                  <option value="destacados">Destacados</option>
+                  <option value="nombre_asc">Nombre (A–Z)</option>
+                  {effectiveShowPrices && <option value="precio_asc">Menor precio</option>}
+                  {effectiveShowPrices && <option value="precio_desc">Mayor precio</option>}
+                </select>
+              </div>
+
+              <span className="text-xs sm:text-sm text-slate-500 tabular-nums hidden sm:inline">
+                {familiasFiltradas.length > 0 ? (
+                  <>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {startIndex + 1}–{Math.min(startIndex + ITEMS_PER_PAGE, familiasFiltradas.length)}
+                    </span>{' '}
+                    de {familiasFiltradas.length}
+                  </>
+                ) : (
+                  '0 productos'
+                )}
+              </span>
+            </div>
           </div>
 
           {familiasPaginadas.length > 0 ? (

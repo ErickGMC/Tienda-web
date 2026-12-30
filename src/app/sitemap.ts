@@ -1,8 +1,9 @@
 import { MetadataRoute } from "next";
 import { getProductosActivos } from "@/lib/actions";
+import { getSiteUrl } from "@/lib/utils/security";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://minimarket-flor.vercel.app").replace(/\/$/, "");
+  const baseUrl = getSiteUrl();
   const now = new Date();
 
   const staticRoutes: MetadataRoute.Sitemap = [
